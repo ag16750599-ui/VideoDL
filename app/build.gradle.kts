@@ -11,8 +11,8 @@ android {
         applicationId = "org.ahmed.videodl"
         minSdk = 21
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.1"
+        versionCode = 3
+        versionName = "2.2"
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         }
@@ -38,9 +38,9 @@ android {
 }
 
 dependencies {
-    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
-    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
-    implementation("io.github.junkfood02.youtubedl-android:aria2c:0.18.1")
+    implementation("io.github.junkfood02.youtubedl-android:library:0.16.1")
+    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.16.1")
+    implementation("io.github.junkfood02.youtubedl-android:aria2c:0.16.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.6.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
