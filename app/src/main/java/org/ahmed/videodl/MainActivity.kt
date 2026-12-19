@@ -2,13 +2,18 @@ package org.ahmed.videodl
 
 import android.content.ContentValues
 import android.content.Intent
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +55,7 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.FileOutputStream
 import java.io.File
 import java.io.IOException
 
@@ -110,12 +117,18 @@ private fun DownloaderScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val updateStatus by Engine.updateStatus.collectAsState()
     val rows = remember { mutableStateListOf<DownloadRow>() }
     var url by remember { mutableStateOf(initialUrl) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var kind by remember { mutableStateOf(DownloadKind.VIDEO) }
     var height by remember { mutableStateOf(0) }
+    val storagePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        error = if (granted) null else strings.storagePermissionRequired
+    }
 
     LaunchedEffect(initialUrl) {
         if (initialUrl.isNotBlank()) url = initialUrl
@@ -170,6 +183,12 @@ private fun DownloaderScreen(
                 val value = url.trim()
                 if (!value.startsWith("http://") && !value.startsWith("https://")) {
                     error = strings.invalidUrl
+                } else if (
+                    Build.VERSION.SDK_INT in Build.VERSION_CODES.M..Build.VERSION_CODES.P &&
+                    context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                 } else if (App.initializationError != null) {
                     error = "${strings.initFailed}: ${App.initializationError}"
                 } else if (!busy) {
@@ -236,8 +255,39 @@ private fun DownloaderScreen(
             }
         }
         Spacer(Modifier.height(24.dp))
+        Text(
+            when (updateStatus) {
+                UpdateStatus.CHECKING -> strings.checkingUpdates
+                UpdateStatus.UPDATED -> strings.engineUpdated
+                UpdateStatus.CURRENT -> strings.engineCurrent
+                UpdateStatus.FAILED -> strings.engineUpdateFailed
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(modifier = Modifier.weight(1f), onClick = {
+                openExternalLink(context, "https://t.me/Empero_tim") {
+                    error = strings.cannotOpen
+                }
+            }) { Text(strings.telegramChannel) }
+            OutlinedButton(modifier = Modifier.weight(1f), onClick = {
+                openExternalLink(context, "https://youtube.com/@kino_daies?si=JQLD69wr9q-41TcI") {
+                    error = strings.cannotOpen
+                }
+            }) { Text(strings.youtubeChannel) }
+        }
         Text(strings.legalNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+private fun openExternalLink(
+    context: android.content.Context,
+    url: String,
+    onError: () -> Unit,
+) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+    runCatching { context.startActivity(intent) }.onFailure { onError() }
 }
 
 private suspend fun downloadAndSave(
@@ -292,29 +342,51 @@ private suspend fun downloadAndSave(
         .maxByOrNull { it.lastModified() }
         ?: throw IOException("No output file was created")
 
-    val values = ContentValues().apply {
-        put(MediaStore.MediaColumns.DISPLAY_NAME, output.name)
-        put(MediaStore.MediaColumns.MIME_TYPE,
-            MimeTypeMap.getSingleton().getMimeTypeFromExtension(output.extension) ?: "video/mp4")
-        put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/VideoDL")
-        put(MediaStore.MediaColumns.IS_PENDING, 1)
-    }
-    val resolver = context.contentResolver
-    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-        ?: throw IOException("Unable to create the download file")
-    try {
-        (resolver.openOutputStream(uri) ?: throw IOException("Unable to write the download file")).use { out ->
-            output.inputStream().use { input -> input.copyTo(out) }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, output.name)
+            put(
+                MediaStore.MediaColumns.MIME_TYPE,
+                MimeTypeMap.getSingleton().getMimeTypeFromExtension(output.extension) ?: "video/mp4",
+            )
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/VideoDL")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        values.clear()
-        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
-    } catch (e: Exception) {
-        resolver.delete(uri, null, null)
-        throw e
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("Unable to create the download file")
+        try {
+            (resolver.openOutputStream(uri) ?: throw IOException("Unable to write the download file")).use { out ->
+                output.inputStream().use { input -> input.copyTo(out) }
+            }
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
+        output.delete()
+        uri
+    } else {
+        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val destinationFolder = File(downloads, "VideoDL")
+        if (!destinationFolder.exists() && !destinationFolder.mkdirs()) {
+            throw IOException("Unable to create the download folder")
+        }
+        val destination = File(destinationFolder, output.name)
+        output.inputStream().use { input ->
+            FileOutputStream(destination).use { outputStream ->
+                input.copyTo(outputStream)
+            }
+        }
+        output.delete()
+        androidx.core.content.FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            destination,
+        )
     }
-    output.delete()
-    uri
 }
 
 private data class Strings(
@@ -331,6 +403,13 @@ private data class Strings(
     val queue: String,
     val open: String,
     val cannotOpen: String,
+    val storagePermissionRequired: String,
+    val checkingUpdates: String,
+    val engineUpdated: String,
+    val engineCurrent: String,
+    val engineUpdateFailed: String,
+    val telegramChannel: String,
+    val youtubeChannel: String,
     val legalNote: String,
     val switchLanguage: String,
     val sites: String,
@@ -354,6 +433,13 @@ private data class Strings(
             queue = "Downloads",
             open = "Open file",
             cannotOpen = "No app could open this file.",
+            storagePermissionRequired = "Storage permission is required to save downloads.",
+            checkingUpdates = "Checking for yt-dlp updates…",
+            engineUpdated = "yt-dlp updated to the latest stable version.",
+            engineCurrent = "yt-dlp is up to date.",
+            engineUpdateFailed = "Could not update yt-dlp; using the included version.",
+            telegramChannel = "Telegram channel",
+            youtubeChannel = "YouTube channel",
             legalNote = "Only download content you are authorized to save and use.",
             switchLanguage = "العربية",
             sites = "Designed for YouTube, TikTok, Facebook, and Douyin. Other yt-dlp-supported sites may also work.",
@@ -382,6 +468,13 @@ private data class Strings(
             queue = "التنزيلات",
             open = "فتح الملف",
             cannotOpen = "لا يوجد تطبيق لفتح هذا الملف.",
+            storagePermissionRequired = "يلزم السماح للتطبيق بالوصول إلى التخزين لحفظ التنزيلات.",
+            checkingUpdates = "جارٍ التحقق من تحديثات yt-dlp…",
+            engineUpdated = "تم تحديث yt-dlp إلى أحدث إصدار مستقر.",
+            engineCurrent = "محرك yt-dlp محدّث.",
+            engineUpdateFailed = "تعذّر تحديث yt-dlp؛ سيُستخدم الإصدار المضمّن.",
+            telegramChannel = "قناة تيليجرام",
+            youtubeChannel = "قناة يوتيوب",
             legalNote = "نزّل فقط المحتوى المصرّح لك بحفظه واستخدامه.",
             switchLanguage = "English",
             sites = "مصمم ليوتيوب وتيك توك وفيسبوك ودوين. وقد تعمل مواقع أخرى يدعمها yt-dlp.",
