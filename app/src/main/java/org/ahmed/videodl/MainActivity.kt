@@ -257,10 +257,10 @@ private fun DownloaderScreen(
         Spacer(Modifier.height(24.dp))
         Text(
             when (updateStatus) {
-                UpdateStatus.CHECKING -> strings.checkingUpdates
-                UpdateStatus.UPDATED -> strings.engineUpdated
-                UpdateStatus.CURRENT -> strings.engineCurrent
-                UpdateStatus.FAILED -> strings.engineUpdateFailed
+                Engine.UpdateStatus.CHECKING -> strings.checkingUpdates
+                Engine.UpdateStatus.UPDATED -> strings.engineUpdated
+                Engine.UpdateStatus.CURRENT -> strings.engineCurrent
+                Engine.UpdateStatus.FAILED -> strings.engineUpdateFailed
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
