@@ -19,7 +19,6 @@ class App : Application() {
     companion object {
         @Volatile
         var initializationError: String? = null
-            private set
     }
 }
 
